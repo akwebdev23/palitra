@@ -4,6 +4,8 @@ use App\Domain\User\Models\User;
 
 return [
 
+    'login_rate_limit' => (int) env('APP_LOGIN_RATE_LIMIT', 5),
+
     /*
     |--------------------------------------------------------------------------
     | Authentication Defaults
