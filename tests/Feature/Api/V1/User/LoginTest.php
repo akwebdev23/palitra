@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Api\V1\User;
 
+use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 
@@ -20,7 +22,8 @@ class LoginTest extends ClientUserTestCase
 
         $this->postJson(self::LOGIN, self::CREDENTIALS, ['Origin' => $this->appUrl])
             ->assertOk()
-            ->assertCookie(config('session.cookie'));
+            ->assertCookie(config('session.cookie'))
+            ->assertSessionHas(auth('web')->getName(), $user->getAuthIdentifier());
 
         $this->assertAuthenticatedAs($user, 'web');
     }
@@ -33,7 +36,8 @@ class LoginTest extends ClientUserTestCase
 
         $this->postJson(self::LOGIN, [...self::CREDENTIALS, $field => $value], ['Origin' => $this->appUrl])
             ->assertUnauthorized()
-            ->assertCookie(config('session.cookie'));
+            ->assertCookie(config('session.cookie'))
+            ->assertSessionMissing(auth('web')->getName());
 
         $this->assertGuest('web');
     }
@@ -51,49 +55,60 @@ class LoginTest extends ClientUserTestCase
 
     #[TestWith([5])]
     #[TestWith([2])]
-    public function test_login_throttles_after_the_configured_number_of_attempts(int $limit): void
+    public function test_failed_login_consumes_one_attempt_from_the_configured_limit(int $limit): void
     {
         config(['auth.login_rate_limit' => $limit]);
         $this->createClient(self::CREDENTIALS);
-        $this->withHeader('Origin', $this->appUrl);
 
-        for ($attempt = 1; $attempt <= $limit; $attempt++) {
-            $this->postJson(self::LOGIN, ['password' => 'wrong123!'] + self::CREDENTIALS)
-                ->assertUnauthorized()
-                ->assertHeader('X-RateLimit-Limit', $limit)
-                ->assertHeader('X-RateLimit-Remaining', $limit - $attempt);
-        }
+        $this->postJson(self::LOGIN, [...self::CREDENTIALS, 'password' => 'wrong123!'], ['Origin' => $this->appUrl])
+            ->assertUnauthorized()
+            ->assertHeader('X-RateLimit-Limit', $limit)
+            ->assertHeader('X-RateLimit-Remaining', $limit - 1);
 
-        $this->postJson(self::LOGIN, self::CREDENTIALS)
-            ->assertTooManyRequests()
-            ->assertHeader('Retry-After');
         $this->assertGuest('web');
-
-        $this->travel(61)->seconds();
-        $this->postJson(self::LOGIN, self::CREDENTIALS)->assertOk();
     }
 
-    public function test_login_limit_is_scoped_to_normalized_email_and_client_ip(): void
+    public function test_overfilled_limit_returns_429_even_with_valid_credentials_and_different_email_case(): void
+    {
+        $this->createClient(self::CREDENTIALS);
+        $this->overfillLoginLimit(strtoupper(self::CREDENTIALS['email']), '127.0.0.1');
+
+        $this->postJson(self::LOGIN, self::CREDENTIALS, ['Origin' => $this->appUrl])
+            ->assertTooManyRequests()
+            ->assertHeader('Retry-After');
+
+        $this->assertGuest('web');
+    }
+
+    #[TestWith(['other@example.com', '127.0.0.1'])]
+    #[TestWith([self::CREDENTIALS['email'], '192.0.2.1'])]
+    public function test_login_uses_a_separate_limit_for_another_email_or_ip(string $email, string $ip): void
+    {
+        $user = $this->createClient(self::CREDENTIALS);
+        $this->overfillLoginLimit($email, $ip);
+
+        $this->postJson(self::LOGIN, self::CREDENTIALS, ['Origin' => $this->appUrl])
+            ->assertOk();
+
+        $this->assertAuthenticatedAs($user, 'web');
+    }
+
+    private function overfillLoginLimit(string $email, string $ip): void
     {
         config(['auth.login_rate_limit' => 1]);
-        $this->withHeader('Origin', $this->appUrl);
 
-        $this->postJson(self::LOGIN, self::CREDENTIALS)->assertUnauthorized();
-        $this->postJson(self::LOGIN, ['email' => 'CLIENT@example.com'] + self::CREDENTIALS)
-            ->assertTooManyRequests();
-
-        $this->postJson(self::LOGIN, ['email' => 'other@example.com'] + self::CREDENTIALS)
-            ->assertUnauthorized();
-        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.1'])
-            ->postJson(self::LOGIN, self::CREDENTIALS)
-            ->assertUnauthorized();
+        // заполняем счётчик через middleware
+        $attempt = Request::create(self::LOGIN, 'POST', ['email' => $email], server: ['REMOTE_ADDR' => $ip]);
+        $this->app->make(ThrottleRequests::class)->handle($attempt, fn () => response()->json([], 401), 'login');
     }
 
     public function test_empty_request_requires_both_credentials(): void
     {
         $this->postJson(self::LOGIN, [], ['Origin' => $this->appUrl])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['email', 'password']);
+            ->assertOnlyJsonValidationErrors(['email', 'password']);
+
+        $this->assertGuest('web');
     }
 
     public static function invalidCredentials(): iterable

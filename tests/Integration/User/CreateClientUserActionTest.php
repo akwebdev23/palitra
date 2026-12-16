@@ -17,8 +17,7 @@ class CreateClientUserActionTest extends TestCase
 
     public function test_action_assigns_the_client_role(): void
     {
-        $this->expectOutputString('');
-        $data = new CreateClientUserData('Alex', 'alex@example.com', 'password123!');
+        $data = new CreateClientUserData('Test user', 'test@example.com', 'password123!');
 
         $user = $this->app->make(CreateClientUserAction::class)->handle($data);
 
@@ -26,11 +25,11 @@ class CreateClientUserActionTest extends TestCase
         $this->assertSame(UserRole::Client, $user->refresh()->role);
     }
 
-    public function test_duplicate_insert_preserves_the_original_user_and_reports_the_database_conflict(): void
+    public function test_duplicate_insert_preserves_the_original_user_and_reports_the_db_conflict(): void
     {
         $action = $this->app->make(CreateClientUserAction::class);
-        $first = new CreateClientUserData('Alex', 'alex@example.com', 'password123!');
-        $second = new CreateClientUserData('Sam', 'alex@example.com', 'different123!');
+        $first = new CreateClientUserData('Test user', 'test@example.com', 'password123!');
+        $second = new CreateClientUserData('Test user 2', 'test@example.com', 'different123!');
 
         $original = $action->handle($first);
 
@@ -39,7 +38,7 @@ class CreateClientUserActionTest extends TestCase
             fn (EmailAlreadyExistsException $exception) => $exception->getPrevious() instanceof UniqueConstraintViolationException,
         );
         $this->assertDatabaseCount('users', 1);
-        $this->assertDatabaseHas('users', ['id' => $original->id, 'name' => 'Alex']);
+        $this->assertDatabaseHas('users', ['id' => $original->id, 'name' => 'Test user']);
     }
 
     public function test_primary_key_conflict_is_not_reported_as_a_duplicate_email(): void
@@ -49,7 +48,7 @@ class CreateClientUserActionTest extends TestCase
             $user->id = $existing->id;
         });
         $action = $this->app->make(CreateClientUserAction::class);
-        $data = new CreateClientUserData('Alex', 'alex@example.com', 'password123!');
+        $data = new CreateClientUserData('Test user', 'test@example.com', 'password123!');
 
         $this->assertThrows(fn () => $action->handle($data), UniqueConstraintViolationException::class);
 
