@@ -35,9 +35,26 @@ RUN install-php-extensions \
     amqp \
     xdebug
 
-# XDebug
-RUN mkdir -p /tmp/xdebug && \
-    chown www-data:www-data /tmp/xdebug
+# Development user
+ARG DEV_UID=1000
+ARG DEV_GID=1000
+
+RUN addgroup -g ${DEV_GID} developer && \
+    adduser -D \
+        -u ${DEV_UID} \
+        -G developer \
+        -h /home/developer \
+        developer && \
+    mkdir -p /tmp/xdebug /home/developer/.composer && \
+    chown -R developer:developer \
+        /tmp/xdebug /home/developer
+
+ENV HOME=/home/developer
+ENV COMPOSER_HOME=/home/developer/.composer
+
+WORKDIR /var/www/palitra
+
+USER developer
 
 # Composer
 COPY --from=composer:2 \
